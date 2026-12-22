@@ -2,6 +2,8 @@ package edu.dev.authorizationservice.service
 
 import edu.dev.authorizationservice.dto.AuthorizationRequest
 import edu.dev.authorizationservice.dto.AuthorizationResult
+import edu.dev.authorizationservice.model.Authorization
+import edu.dev.authorizationservice.repository.AuthorizationRepository
 import edu.dev.authorizationservice.repository.CardRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -9,11 +11,41 @@ import java.math.BigDecimal
 
 @Service
 class AuthorizationService(
-    private val cardRepository: CardRepository
+    private val cardRepository: CardRepository,
+    private val authorizationRepository: AuthorizationRepository
 ) {
 
     @Transactional
     fun authorize(request: AuthorizationRequest): AuthorizationResult {
+
+        val existing = authorizationRepository
+            .findById(request.transactionId)
+            .orElse(null)
+
+        if (existing != null) {
+            return AuthorizationResult(
+                transactionId = existing.transactionId,
+                status = existing.status,
+                reason = existing.reason
+            )
+        }
+
+        val result = processAuthorization(request)
+
+        authorizationRepository.save(
+            Authorization(
+                transactionId = result.transactionId,
+                status = result.status,
+                reason = result.reason
+            )
+        )
+
+        return result
+    }
+
+    private fun processAuthorization(
+        request: AuthorizationRequest
+    ): AuthorizationResult {
 
         val card = cardRepository.findById(request.cardId)
             .orElse(null)

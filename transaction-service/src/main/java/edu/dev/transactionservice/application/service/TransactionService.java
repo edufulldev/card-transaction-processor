@@ -2,7 +2,10 @@ package edu.dev.transactionservice.application.service;
 
 import edu.dev.transactionservice.application.port.in.CreateTransactionUseCase;
 import edu.dev.transactionservice.application.port.in.FindTransactionUseCase;
+import edu.dev.transactionservice.application.port.in.ProcessTransactionResultUseCase;
+import edu.dev.transactionservice.application.port.out.TransactionEventPublisherPort;
 import edu.dev.transactionservice.application.port.out.TransactionRepositoryPort;
+import edu.dev.transactionservice.domain.enums.TransactionStatus;
 import edu.dev.transactionservice.domain.enums.TransactionType;
 import edu.dev.transactionservice.domain.exception.IdempotencyConflictException;
 import edu.dev.transactionservice.domain.model.Transaction;
@@ -18,10 +21,13 @@ import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
-public class TransactionService implements CreateTransactionUseCase, FindTransactionUseCase {
+public class TransactionService implements
+        CreateTransactionUseCase,
+        FindTransactionUseCase,
+        ProcessTransactionResultUseCase {
 
     private final TransactionRepositoryPort repository;
-
+    private final TransactionEventPublisherPort eventPublisher;
 
     @Override
     @Transactional
@@ -30,8 +36,9 @@ public class TransactionService implements CreateTransactionUseCase, FindTransac
             IdempotencyKey idempotencyKey,
             Money money,
             TransactionType type,
-            int installments)
-    {
+            int installments
+    ) {
+
         return repository.findByIdempotencyKey(idempotencyKey)
                 .map(existing -> {
 
@@ -57,7 +64,16 @@ public class TransactionService implements CreateTransactionUseCase, FindTransac
                             installments
                     );
 
-                    return repository.save(transaction);
+                    transaction.startProcessing();
+
+                    Transaction savedTransaction =
+                            repository.save(transaction);
+
+                    eventPublisher.publishTransactionRequested(
+                            savedTransaction
+                    );
+
+                    return savedTransaction;
                 });
     }
 
@@ -66,5 +82,42 @@ public class TransactionService implements CreateTransactionUseCase, FindTransac
     public Optional<Transaction> execute(TransactionId id) {
 
         return repository.findById(id);
+    }
+
+    @Override
+    @Transactional
+    public void execute(
+            TransactionId transactionId,
+            TransactionStatus status,
+            String reason
+    ) {
+
+        Transaction transaction = repository.findById(transactionId)
+                .orElseThrow(() ->
+                        new IllegalStateException("Transaction not found"));
+
+        if (status != TransactionStatus.APPROVED
+                && status != TransactionStatus.DECLINED
+                && status != TransactionStatus.FAILED) {
+
+            throw new IllegalArgumentException(
+                    "Invalid authorization result"
+            );
+        }
+
+        if (transaction.getStatus() == status) {
+            return;
+        }
+
+        switch (status) {
+            case APPROVED -> transaction.approve();
+            case DECLINED -> transaction.decline(reason);
+            case FAILED -> transaction.fail(reason);
+            default -> throw new IllegalArgumentException(
+                    "Invalid authorization result"
+            );
+        }
+
+        repository.save(transaction);
     }
 }
