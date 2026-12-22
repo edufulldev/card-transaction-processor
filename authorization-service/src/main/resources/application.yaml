@@ -31,6 +31,7 @@ spring:
     properties:
       hibernate:
         format_sql: true
+        globally_quoted_identifiers: true
         default_schema: authorization
         jdbc:
           time_zone: UTC
